@@ -35,8 +35,11 @@ import {
   syncBatchChangesToSheet,
 } from './services/googleSheetsApi';
 import {
+  AppsScriptUnsupportedActionError,
+  DEFAULT_APPS_SCRIPT_URL,
   appsScriptDeleteRows,
   appsScriptInitHeaders,
+  appsScriptSendMail,
   appsScriptSyncBatch,
   fetchAppsScriptSheet,
 } from './services/appsScriptApi';
@@ -61,6 +64,7 @@ import {
   ConfirmDialogDetail,
 } from './components/ConfirmActionModal';
 import { TrackingPreviewModal } from './components/TrackingPreviewModal';
+import { MailSendModal } from './components/MailSendModal';
 
 const RECENT_SHEETS_STORAGE_KEY = 'collabsheet_recent_v1';
 const ACTIVE_SHEET_STORAGE_KEY = 'collabsheet_active_id_v1';
@@ -131,9 +135,11 @@ export default function App() {
 
   const [appsScriptUrl, setAppsScriptUrl] = useState<string | null>(() => {
     try {
-      return localStorage.getItem(APPS_SCRIPT_URL_STORAGE_KEY);
+      const saved = localStorage.getItem(APPS_SCRIPT_URL_STORAGE_KEY);
+      if (saved === '__DISCONNECTED__') return null;
+      return saved || DEFAULT_APPS_SCRIPT_URL;
     } catch {
-      return null;
+      return DEFAULT_APPS_SCRIPT_URL;
     }
   });
   const [isConnectingAppsScript, setIsConnectingAppsScript] = useState(false);
@@ -188,6 +194,11 @@ export default function App() {
   const [trackingPreviewUrl, setTrackingPreviewUrl] = useState<string | null>(
     null
   );
+  const [mailModalRow, setMailModalRow] = useState<SheetRow | null>(null);
+  const [isSendingMail, setIsSendingMail] = useState(false);
+  const [mailSendError, setMailSendError] = useState<string | null>(null);
+  const [mailNeedsScriptUpdate, setMailNeedsScriptUpdate] = useState(false);
+  const [mailSuccessNotice, setMailSuccessNotice] = useState<string | null>(null);
 
   // Confirmation modal
   const [modalAction, setModalAction] = useState<PendingModalAction | null>(null);
@@ -527,7 +538,7 @@ export default function App() {
   const handleLogout = async () => {
     if (appsScriptUrl && !token) {
       try {
-        localStorage.removeItem(APPS_SCRIPT_URL_STORAGE_KEY);
+        localStorage.setItem(APPS_SCRIPT_URL_STORAGE_KEY, '__DISCONNECTED__');
       } catch {
         // Ignore storage errors
       }
@@ -545,6 +556,68 @@ export default function App() {
     setToken(null);
     setUser(null);
     setNeedsAuth(true);
+  };
+
+  const handleSendMail = async (params: {
+    to: string;
+    cc: string;
+    subject: string;
+    htmlBody: string;
+    textBody: string;
+    statusText: string;
+  }) => {
+    if (!mailModalRow || !appsScriptUrl) return;
+    setIsSendingMail(true);
+    setMailSendError(null);
+    setMailNeedsScriptUpdate(false);
+
+    try {
+      await appsScriptSendMail(appsScriptUrl, {
+        tabTitle: activeTabTitle,
+        rowNumber: mailModalRow.sheetRowNumber,
+        to: params.to,
+        cc: params.cc,
+        subject: params.subject,
+        htmlBody: params.htmlBody,
+        textBody: params.textBody,
+        statusText: params.statusText,
+      });
+
+      const targetClientId = mailModalRow.clientId;
+      setRows((prev) =>
+        prev.map((r) => {
+          if (r.clientId !== targetClientId) return r;
+          return {
+            ...r,
+            values: { ...r.values, mailSend: params.statusText },
+            remoteValues:
+              r.sheetRowNumber !== null
+                ? { ...r.remoteValues, mailSend: params.statusText }
+                : r.remoteValues,
+          };
+        })
+      );
+      setMailModalRow(null);
+      setMailSuccessNotice(`Mail sent successfully to ${params.to}`);
+      window.setTimeout(() => {
+        setMailSuccessNotice(null);
+      }, 5000);
+    } catch (err) {
+      if (err instanceof AppsScriptUnsupportedActionError) {
+        setMailNeedsScriptUpdate(true);
+        setMailSendError(
+          'Your deployed Google Apps Script does not have the Send Mail handler yet.'
+        );
+      } else {
+        setMailSendError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to send email via Apps Script.'
+        );
+      }
+    } finally {
+      setIsSendingMail(false);
+    }
   };
 
   const handleSwitchTab = (tabTitle: string) => {
@@ -1462,6 +1535,19 @@ export default function App() {
             </div>
           )}
 
+          {mailSuccessNotice && (
+            <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-4 text-xs text-emerald-900 shrink-0">
+              <span className="font-medium truncate">{mailSuccessNotice}</span>
+              <button
+                type="button"
+                onClick={() => setMailSuccessNotice(null)}
+                className="font-semibold underline whitespace-nowrap shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Main Spreadsheet Grid */}
           <SpreadsheetGrid
             rows={filteredRows}
@@ -1479,6 +1565,11 @@ export default function App() {
             onAddRow={handleAddRow}
             onHideColumn={handleHideColumn}
             onOpenTrackingLink={(url) => setTrackingPreviewUrl(url)}
+            onOpenMailModal={(row) => {
+              setMailSendError(null);
+              setMailNeedsScriptUpdate(false);
+              setMailModalRow(row);
+            }}
             onInitializeHeaders={() => setModalAction({ kind: 'init_headers' })}
             onClearFilters={clearAllFilters}
             hasActiveFilters={hasActiveFilters}
@@ -1542,6 +1633,17 @@ export default function App() {
       <TrackingPreviewModal
         url={trackingPreviewUrl}
         onClose={() => setTrackingPreviewUrl(null)}
+      />
+
+      {/* Centered Mail Send Modal for Column M */}
+      <MailSendModal
+        row={mailModalRow}
+        hasAppsScript={Boolean(appsScriptUrl)}
+        isSending={isSendingMail}
+        sendError={mailSendError}
+        needsScriptUpdate={mailNeedsScriptUpdate}
+        onSend={handleSendMail}
+        onClose={() => !isSendingMail && setMailModalRow(null)}
       />
     </div>
   );

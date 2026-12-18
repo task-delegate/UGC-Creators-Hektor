@@ -70,7 +70,7 @@ export const SpreadsheetConnectPanel: React.FC<SpreadsheetConnectPanelProps> = (
                 Connect Your Google Sheet
               </h2>
               <p className="text-xs text-slate-500">
-                Link an existing spreadsheet or create a new one pre-formatted with columns A–L.
+                Link an existing spreadsheet or create a new one pre-formatted with columns A–M.
               </p>
             </div>
           </div>

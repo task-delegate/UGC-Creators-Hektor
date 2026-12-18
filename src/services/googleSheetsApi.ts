@@ -246,7 +246,7 @@ export async function createCollabSpreadsheet(
               title: tabTitle,
               gridProperties: {
                 frozenRowCount: 1,
-                columnCount: 12,
+                columnCount: SHEET_COLUMNS.length,
                 rowCount: 1000,
               },
             },
@@ -274,7 +274,8 @@ export async function initializeSheetHeaders(
   spreadsheetId: string,
   tabTitle: string
 ): Promise<void> {
-  const range = `${escapeSheetTitle(tabTitle)}!A1:L1`;
+  const lastLetter = SHEET_COLUMNS[SHEET_COLUMNS.length - 1].letter;
+  const range = `${escapeSheetTitle(tabTitle)}!A1:${lastLetter}1`;
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId
   )}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`;
@@ -305,7 +306,8 @@ export async function fetchSheetValues(
   spreadsheetId: string,
   tabTitle: string
 ): Promise<FetchedSheetData> {
-  const range = `${escapeSheetTitle(tabTitle)}!A1:L2000`;
+  const lastLetter = SHEET_COLUMNS[SHEET_COLUMNS.length - 1].letter;
+  const range = `${escapeSheetTitle(tabTitle)}!A1:${lastLetter}2000`;
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
     spreadsheetId
   )}/values/${encodeURIComponent(range)}?valueRenderOption=FORMATTED_VALUE`;
@@ -354,8 +356,11 @@ export async function fetchSheetValues(
   };
 }
 
-export function rowValuesToArray(values: Record<ColumnKey, string>): string[] {
-  return SHEET_COLUMNS.map((col) => values[col.key] ?? '');
+export function rowValuesToArray(
+  values: Record<ColumnKey, string>,
+  columnCount: number = SHEET_COLUMNS.length
+): string[] {
+  return SHEET_COLUMNS.slice(0, columnCount).map((col) => values[col.key] ?? '');
 }
 
 export async function syncBatchChangesToSheet(
@@ -366,13 +371,14 @@ export async function syncBatchChangesToSheet(
   newRows: SheetRow[]
 ): Promise<void> {
   const escapedTab = escapeSheetTitle(tabTitle);
+  const lastLetter = SHEET_COLUMNS[SHEET_COLUMNS.length - 1].letter;
 
   // 1. Update existing rows in a single batchUpdate call
   if (updatedRows.length > 0) {
     const data = updatedRows
       .filter((r) => r.sheetRowNumber !== null)
       .map((r) => ({
-        range: `${escapedTab}!A${r.sheetRowNumber}:L${r.sheetRowNumber}`,
+        range: `${escapedTab}!A${r.sheetRowNumber}:${lastLetter}${r.sheetRowNumber}`,
         majorDimension: 'ROWS',
         values: [rowValuesToArray(r.values)],
       }));
@@ -396,7 +402,7 @@ export async function syncBatchChangesToSheet(
 
   // 2. Append new rows
   if (newRows.length > 0) {
-    const appendRange = `${escapedTab}!A1:L1`;
+    const appendRange = `${escapedTab}!A1:${lastLetter}1`;
     await sheetsFetch(
       `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
         spreadsheetId

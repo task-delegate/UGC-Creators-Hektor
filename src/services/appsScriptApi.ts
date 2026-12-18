@@ -6,11 +6,19 @@ import {
 } from '../types/sheet';
 import { rowValuesToArray } from './googleSheetsApi';
 
-export const APPS_SCRIPT_CODE = `const COLUMNS = [
-  'Timestamp', 'NAME', 'CONTACT', 'ADDRESS', 'INSTAGRAM HANDLE',
-  'EMAIL ID', 'COLLAB TYPE/ PAY', 'PRODUCT', 'Color Name',
-  'SIZE', 'CONFIRMATION MAIL RECEVIED', 'Tracking details'
-];
+export const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbxIcJK93USbfYNQ_WwuYMMnXNo4zyryO7H67sEYqn-fIhRujREHwefrXOlPtFkENgjb/exec';
+
+export class AppsScriptUnsupportedActionError extends Error {
+  constructor(message = 'Deployed Apps Script needs update to send emails directly.') {
+    super(message);
+    this.name = 'AppsScriptUnsupportedActionError';
+  }
+}
+
+export const APPS_SCRIPT_CODE = `function authorizeMail() {
+  return MailApp.getRemainingDailyQuota();
+}
 
 function jsonResponse(obj) {
   return ContentService
@@ -27,14 +35,16 @@ function doGet(e) {
     if (!sheet) return jsonResponse({ error: 'Tab not found' });
 
     const lastRow = sheet.getLastRow();
+    const colCount = Math.max(13, sheet.getLastColumn());
     const values = lastRow > 0
-      ? sheet.getRange(1, 1, lastRow, 12).getDisplayValues()
+      ? sheet.getRange(1, 1, lastRow, Math.min(colCount, 13)).getDisplayValues()
       : [];
 
     return jsonResponse({
       spreadsheetId: ss.getId(),
       title: ss.getName(),
       activeTab: sheet.getName(),
+      columnCount: 13,
       tabs: sheets.map(function(s, idx) {
         return { sheetId: s.getSheetId(), title: s.getName(), index: idx };
       }),
@@ -53,19 +63,26 @@ function doPost(e) {
     if (!sheet) return jsonResponse({ error: 'Tab not found' });
 
     if (payload.action === 'initHeaders') {
-      sheet.getRange(1, 1, 1, 12).setValues([COLUMNS]);
+      const headers = [
+        'Timestamp', 'Name', 'Contact', 'Address', 'Instagram Handle',
+        'Email ID', 'Collab Type / Pay', 'Product', 'Color Name',
+        'Size', 'Confirmation Mail Received', 'Tracking Details', 'Mail Send'
+      ];
+      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
       return jsonResponse({ ok: true });
     }
 
     if (payload.action === 'sync') {
       if (Array.isArray(payload.updates)) {
         payload.updates.forEach(function(item) {
-          sheet.getRange(item.rowNumber, 1, 1, 12).setValues([item.values]);
+          var width = Array.isArray(item.values) ? item.values.length : 12;
+          sheet.getRange(item.rowNumber, 1, 1, width).setValues([item.values]);
         });
       }
       if (Array.isArray(payload.appends) && payload.appends.length > 0) {
+        var appendWidth = payload.appends[0].length || 12;
         const startRow = Math.max(2, sheet.getLastRow() + 1);
-        sheet.getRange(startRow, 1, payload.appends.length, 12).setValues(payload.appends);
+        sheet.getRange(startRow, 1, payload.appends.length, appendWidth).setValues(payload.appends);
       }
       return jsonResponse({ ok: true });
     }
@@ -75,6 +92,30 @@ function doPost(e) {
       sorted.forEach(function(r) {
         if (r >= 2) sheet.deleteRow(r);
       });
+      return jsonResponse({ ok: true });
+    }
+
+    if (payload.action === 'sendMail') {
+      if (!payload.to || String(payload.to).trim() === '') {
+        return jsonResponse({ error: 'At least one recipient email is required.' });
+      }
+      var mailOptions = {
+        to: String(payload.to),
+        subject: String(payload.subject || 'UGC Creator -'),
+        htmlBody: String(payload.htmlBody || ''),
+        body: String(payload.textBody || '')
+      };
+      if (payload.cc && String(payload.cc).trim() !== '') {
+        mailOptions.cc = String(payload.cc);
+      }
+      MailApp.sendEmail(mailOptions);
+
+      if (payload.rowNumber && payload.rowNumber >= 2) {
+        if (!sheet.getRange(1, 13).getValue()) {
+          sheet.getRange(1, 13).setValue('Mail Send');
+        }
+        sheet.getRange(payload.rowNumber, 13).setValue(String(payload.statusText || 'Mail Sent'));
+      }
       return jsonResponse({ ok: true });
     }
 
@@ -95,10 +136,13 @@ interface AppsScriptGetResponse {
   spreadsheetId: string;
   title: string;
   activeTab: string;
+  columnCount?: number;
   tabs: Array<{ sheetId: number; title: string; index: number }>;
   values: string[][];
   error?: string;
 }
+
+const detectedColumnCountByUrl = new Map<string, number>();
 
 export async function fetchAppsScriptSheet(
   webAppUrl: string,
@@ -129,6 +173,15 @@ export async function fetchAppsScriptSheet(
   }
 
   const allValues = data.values || [];
+  const maxRowLength = allValues.reduce((max, row) => Math.max(max, row.length), 0);
+  const detectedCols =
+    typeof data.columnCount === 'number'
+      ? data.columnCount
+      : maxRowLength >= 13
+      ? 13
+      : 12;
+  detectedColumnCountByUrl.set(webAppUrl, Math.min(SHEET_COLUMNS.length, Math.max(12, detectedCols)));
+
   const firstRow = allValues[0] || [];
   const hasHeaders = firstRow.some((cell) => String(cell ?? '').trim() !== '');
   const dataRows = allValues.slice(1);
@@ -183,6 +236,9 @@ async function postToAppsScript(
 
   const data = (await res.json()) as { ok?: boolean; error?: string };
   if (data.error) {
+    if (data.error === 'Unknown action') {
+      throw new AppsScriptUnsupportedActionError();
+    }
     throw new Error(data.error);
   }
 }
@@ -203,6 +259,7 @@ export async function appsScriptSyncBatch(
   updatedRows: SheetRow[],
   newRows: SheetRow[]
 ): Promise<void> {
+  const colCount = detectedColumnCountByUrl.get(webAppUrl) ?? 12;
   await postToAppsScript(webAppUrl, {
     action: 'sync',
     tab: tabTitle,
@@ -210,9 +267,9 @@ export async function appsScriptSyncBatch(
       .filter((r) => r.sheetRowNumber !== null)
       .map((r) => ({
         rowNumber: r.sheetRowNumber,
-        values: rowValuesToArray(r.values),
+        values: rowValuesToArray(r.values, colCount),
       })),
-    appends: newRows.map((r) => rowValuesToArray(r.values)),
+    appends: newRows.map((r) => rowValuesToArray(r.values, colCount)),
   });
 }
 
@@ -225,5 +282,33 @@ export async function appsScriptDeleteRows(
     action: 'deleteRows',
     tab: tabTitle,
     rowNumbers,
+  });
+}
+
+export interface SendMailPayload {
+  tabTitle: string;
+  rowNumber: number | null;
+  to: string;
+  cc?: string;
+  subject: string;
+  htmlBody: string;
+  textBody: string;
+  statusText: string;
+}
+
+export async function appsScriptSendMail(
+  webAppUrl: string,
+  payload: SendMailPayload
+): Promise<void> {
+  await postToAppsScript(webAppUrl, {
+    action: 'sendMail',
+    tab: payload.tabTitle,
+    rowNumber: payload.rowNumber,
+    to: payload.to,
+    cc: payload.cc || '',
+    subject: payload.subject,
+    htmlBody: payload.htmlBody,
+    textBody: payload.textBody,
+    statusText: payload.statusText,
   });
 }

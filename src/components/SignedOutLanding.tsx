@@ -10,7 +10,11 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react';
-import { APPS_SCRIPT_CODE, isValidAppsScriptUrl } from '../services/appsScriptApi';
+import {
+  APPS_SCRIPT_CODE,
+  DEFAULT_APPS_SCRIPT_URL,
+  isValidAppsScriptUrl,
+} from '../services/appsScriptApi';
 
 interface SignedOutLandingProps {
   onSignIn: () => void;
@@ -30,7 +34,7 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
   appsScriptError,
 }) => {
   const [rightTab, setRightTab] = useState<'apps_script' | 'columns'>('apps_script');
-  const [scriptUrl, setScriptUrl] = useState('');
+  const [scriptUrl, setScriptUrl] = useState(DEFAULT_APPS_SCRIPT_URL);
   const [showScriptCode, setShowScriptCode] = useState(false);
   const [copiedScript, setCopiedScript] = useState(false);
   const [localUrlError, setLocalUrlError] = useState<string | null>(null);
@@ -210,7 +214,7 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Sheet Columns (A – L)
+                  Sheet Columns (A – M)
                 </button>
               </div>
 
@@ -331,17 +335,18 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
               ) : (
                 <div>
                   <p className="text-xs font-semibold text-slate-700 mb-3">
-                    Sheet Columns (A – L)
+                    Sheet Columns (A – M)
                   </p>
                   <div className="border border-slate-200 rounded-lg bg-white divide-y divide-slate-100 text-xs">
                     {[
                       ['A', 'Timestamp', 'Auto date & time'],
-                      ['B – G', 'Name to Collab Type/Pay', 'Manual typing'],
-                      ['H', 'PRODUCT', 'Exact-match list'],
+                      ['B – G', 'Name to Collab Type / Pay', 'Manual typing'],
+                      ['H', 'Product', 'Exact-match list'],
                       ['I', 'Color Name', 'Filtered by Product'],
-                      ['J', 'SIZE', 'Filtered by Color'],
-                      ['K', 'CONFIRMATION MAIL', 'Yes / No selector'],
-                      ['L', 'Tracking details', 'Type or paste'],
+                      ['J', 'Size', 'Filtered by Color'],
+                      ['K', 'Confirmation Mail Received', 'Yes / No selector'],
+                      ['L', 'Tracking Details', 'Type or paste'],
+                      ['M', 'Mail Send', 'Send formatted mail'],
                     ].map(([col, label, desc]) => (
                       <div
                         key={col}

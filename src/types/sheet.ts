@@ -10,7 +10,8 @@ export type ColumnKey =
   | 'colorName'
   | 'size'
   | 'confirmationMailReceived'
-  | 'trackingDetails';
+  | 'trackingDetails'
+  | 'mailSend';
 
 export type CellEditorKind =
   | 'timestamp'
@@ -19,7 +20,8 @@ export type CellEditorKind =
   | 'color'
   | 'size'
   | 'yesno'
-  | 'tracking';
+  | 'tracking'
+  | 'mailSend';
 
 export interface SheetColumnDef {
   letter: string;
@@ -127,6 +129,14 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
     kind: 'tracking',
     placeholder: 'Type or paste AWB / link',
   },
+  {
+    letter: 'M',
+    key: 'mailSend',
+    label: 'Mail Send',
+    widthPx: 148,
+    kind: 'mailSend',
+    placeholder: 'Send mail',
+  },
 ];
 
 export const EMPTY_ROW_VALUES = (): Record<ColumnKey, string> => ({
@@ -142,6 +152,7 @@ export const EMPTY_ROW_VALUES = (): Record<ColumnKey, string> => ({
   size: '',
   confirmationMailReceived: '',
   trackingDetails: '',
+  mailSend: '',
 });
 
 export interface SheetRow {

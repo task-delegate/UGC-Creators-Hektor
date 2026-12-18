@@ -6,6 +6,7 @@ import {
   Check,
   Plus,
   EyeOff,
+  Mail,
 } from 'lucide-react';
 import {
   ColumnKey,
@@ -51,6 +52,7 @@ interface SpreadsheetGridProps {
   onAddRow: () => void;
   onHideColumn: (colKey: ColumnKey) => void;
   onOpenTrackingLink: (url: string) => void;
+  onOpenMailModal: (row: SheetRow) => void;
   onInitializeHeaders: () => void;
   onClearFilters: () => void;
   hasActiveFilters: boolean;
@@ -72,6 +74,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   onAddRow,
   onHideColumn,
   onOpenTrackingLink,
+  onOpenMailModal,
   onInitializeHeaders,
   onClearFilters,
   hasActiveFilters,
@@ -248,6 +251,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
     const row = rows.find((r) => r.clientId === clientId);
     if (!row) return;
+
+    if (colDef.kind === 'mailSend') {
+      onOpenMailModal(row);
+      return;
+    }
 
     setActiveCell({ clientId, colKey });
     setEditingCell({ clientId, colKey });
@@ -637,6 +645,48 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
               ) : (
                 <Copy className="w-3 h-3" />
               )}
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (col.key === 'mailSend') {
+      const statusText = val.trim();
+      return (
+        <div className="flex items-center justify-between gap-1.5 w-full">
+          {statusText ? (
+            <>
+              <span
+                title={statusText}
+                className="text-[11px] font-medium text-emerald-700 truncate"
+              >
+                {statusText}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenMailModal(row);
+                }}
+                title="Send or resend mail"
+                className="px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded inline-flex items-center gap-1 shrink-0 transition-colors"
+              >
+                <Mail className="w-3 h-3" />
+                <span>Send</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenMailModal(row);
+              }}
+              className="w-full px-2 py-0.5 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+            >
+              <Mail className="w-3 h-3" />
+              <span>Mail Send</span>
             </button>
           )}
         </div>
