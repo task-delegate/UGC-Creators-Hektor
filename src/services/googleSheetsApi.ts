@@ -101,12 +101,37 @@ export function detectSheetDateOrder(timestamps: string[]): 'DMY' | 'MDY' {
   return mdyEvidence > dmyEvidence ? 'MDY' : 'DMY';
 }
 
+export function parseTabDefaultMonthYear(
+  tabTitle: string,
+  defaultYear: number = 2026
+): { month: number; year: number } | null {
+  const trimmed = tabTitle.trim();
+  if (!trimmed) return null;
+
+  const match = trimmed.match(
+    /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i
+  );
+  if (!match) return null;
+
+  const month = MONTH_NAME_MAP[match[1].toLowerCase()];
+  if (!month) return null;
+
+  const yearMatch = trimmed.match(/\b(20\d{2}|19\d{2})\b/);
+  const year = yearMatch ? Number(yearMatch[1]) : defaultYear;
+  return { month, year };
+}
+
 export function parseTimestampMonthYear(
   ts: string,
   preferredOrder: 'DMY' | 'MDY' = 'DMY'
 ): { month: number; year: number } | null {
   const trimmed = ts.trim();
   if (!trimmed) return null;
+
+  // Ignore pure serial numbers / plain digits (e.g. SR.NO "1", "2", "12")
+  if (/^\d+$/.test(trimmed)) {
+    return null;
+  }
 
   // 1. Handle YYYY-MM-DD or YYYY/MM/DD
   const isoLike = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);

@@ -31,6 +31,7 @@ import {
   fetchSpreadsheetMetadata,
   formatTimestamp,
   initializeSheetHeaders,
+  parseTabDefaultMonthYear,
   parseTimestampMonthYear,
   syncBatchChangesToSheet,
 } from './services/googleSheetsApi';
@@ -724,14 +725,25 @@ export default function App() {
     [rows]
   );
 
+  const tabDefaultDate = useMemo(
+    () =>
+      parseTabDefaultMonthYear(activeTabTitle, 2026) ?? {
+        month: 12,
+        year: 2026,
+      },
+    [activeTabTitle]
+  );
+
   const availableYears = useMemo(() => {
-    const years = new Set<number>([new Date().getFullYear()]);
+    const years = new Set<number>([new Date().getFullYear(), tabDefaultDate.year]);
     rows.forEach((r) => {
-      const parsed = parseTimestampMonthYear(r.values.timestamp, sheetDateOrder);
-      if (parsed) years.add(parsed.year);
+      const parsed =
+        parseTimestampMonthYear(r.values.timestamp, sheetDateOrder) ??
+        tabDefaultDate;
+      years.add(parsed.year);
     });
     return Array.from(years).sort((a, b) => b - a);
-  }, [rows, sheetDateOrder]);
+  }, [rows, sheetDateOrder, tabDefaultDate]);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -752,21 +764,15 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
 
     return rows.filter((row) => {
-      // Keep unsaved brand-new rows visible while editing unless actively searching
       if (monthFilter !== 'all' || yearFilter !== 'all') {
-        const parsed = parseTimestampMonthYear(
-          row.values.timestamp,
-          sheetDateOrder
-        );
-        if (!parsed) {
-          if (!row.isNew) return false;
-        } else {
-          if (monthFilter !== 'all' && parsed.month !== Number(monthFilter)) {
-            return false;
-          }
-          if (yearFilter !== 'all' && parsed.year !== Number(yearFilter)) {
-            return false;
-          }
+        const parsed =
+          parseTimestampMonthYear(row.values.timestamp, sheetDateOrder) ??
+          tabDefaultDate;
+        if (monthFilter !== 'all' && parsed.month !== Number(monthFilter)) {
+          return false;
+        }
+        if (yearFilter !== 'all' && parsed.year !== Number(yearFilter)) {
+          return false;
         }
       }
 
@@ -798,6 +804,7 @@ export default function App() {
   }, [
     rows,
     sheetDateOrder,
+    tabDefaultDate,
     searchQuery,
     monthFilter,
     yearFilter,
