@@ -66,8 +66,8 @@ export const SignedOutLanding: React.FC<SignedOutLandingProps> = ({
         <div className="flex items-center whitespace-nowrap shrink-0">
           <img
             src="/assets/aistudio/hektorindia_logo-removebg-preview_f57469c5.png"
-            alt="Brand Logo"
-            className="h-9 w-auto object-contain"
+            alt="Hektor Logo"
+            className="h-12 w-auto object-contain"
           />
         </div>
         <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">

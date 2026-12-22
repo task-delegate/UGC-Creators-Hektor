@@ -29,8 +29,12 @@ import {
   detectSheetDateOrder,
   fetchSheetValues,
   fetchSpreadsheetMetadata,
+  findTabForMonth,
   formatTimestamp,
+  getMonthTabTitle,
   initializeSheetHeaders,
+  isMonthTabTitle,
+  isSerialNumberValue,
   parseTabDefaultMonthYear,
   parseTimestampMonthYear,
   syncBatchChangesToSheet,
@@ -39,6 +43,7 @@ import {
   AppsScriptUnsupportedActionError,
   DEFAULT_APPS_SCRIPT_URL,
   appsScriptDeleteRows,
+  appsScriptEnsureMonthTab,
   appsScriptInitHeaders,
   appsScriptSendMail,
   appsScriptSyncBatch,
@@ -137,8 +142,8 @@ export default function App() {
   const [appsScriptUrl, setAppsScriptUrl] = useState<string | null>(() => {
     try {
       const saved = localStorage.getItem(APPS_SCRIPT_URL_STORAGE_KEY);
-      if (saved === '__DISCONNECTED__') return null;
-      return saved || DEFAULT_APPS_SCRIPT_URL;
+      if (saved && saved !== '__DISCONNECTED__') return saved;
+      return DEFAULT_APPS_SCRIPT_URL;
     } catch {
       return DEFAULT_APPS_SCRIPT_URL;
     }
@@ -378,14 +383,19 @@ export default function App() {
         if (meta.tabs.length === 0) {
           throw new Error('This spreadsheet has no tabs.');
         }
-        const firstTab = meta.tabs[0].title;
+        const currentMonth = new Date().getMonth() + 1;
+        const preferredTab =
+          findTabForMonth(meta.tabs, currentMonth) ??
+          meta.tabs.find((t) => isMonthTabTitle(t.title)) ??
+          meta.tabs[0];
+        const initialTab = preferredTab.title;
         setSpreadsheetInfo(meta);
-        setActiveTabTitle(firstTab);
+        setActiveTabTitle(initialTab);
         setShowConnectSwitcher(false);
         setRows([]);
         setSelectedRowIds(new Set());
         setRecentSheets(saveRecentSheet(meta));
-        await loadTabData(activeToken, meta.spreadsheetId, firstTab, false);
+        await loadTabData(activeToken, meta.spreadsheetId, initialTab, false);
       } catch (err) {
         if (err instanceof AuthExpiredError) {
           handleAuthExpired();
@@ -425,7 +435,29 @@ export default function App() {
     setAppsScriptError(null);
     setSheetError(null);
     try {
-      const fetched = await fetchAppsScriptSheet(webAppUrl);
+      let fetched = await fetchAppsScriptSheet(webAppUrl);
+      const currentMonth = new Date().getMonth() + 1;
+      const currentMonthTitle = getMonthTabTitle(currentMonth);
+      const monthTabs = fetched.info.tabs.filter((t) => isMonthTabTitle(t.title));
+      const existingCurrentTab = findTabForMonth(monthTabs, currentMonth);
+
+      if (existingCurrentTab) {
+        if (existingCurrentTab.title !== fetched.activeTab) {
+          fetched = await fetchAppsScriptSheet(webAppUrl, existingCurrentTab.title);
+        }
+      } else {
+        try {
+          await appsScriptEnsureMonthTab(webAppUrl, currentMonthTitle);
+          fetched = await fetchAppsScriptSheet(webAppUrl, currentMonthTitle);
+        } catch {
+          // Older deployed Apps Script without ensureMonthTab: fall back cleanly
+          const fallbackMonthTab = monthTabs[0];
+          if (fallbackMonthTab && fallbackMonthTab.title !== fetched.activeTab) {
+            fetched = await fetchAppsScriptSheet(webAppUrl, fallbackMonthTab.title);
+          }
+        }
+      }
+
       try {
         localStorage.setItem(APPS_SCRIPT_URL_STORAGE_KEY, webAppUrl);
       } catch {
@@ -630,13 +662,29 @@ export default function App() {
     loadTabData(token, spreadsheetInfo.spreadsheetId, tabTitle, false, appsScriptUrl);
   };
 
+  const handleMonthFilterChange = (nextMonth: string) => {
+    setMonthFilter(nextMonth);
+    if (!spreadsheetInfo) return;
+    const targetMonth =
+      nextMonth === 'all' ? new Date().getMonth() + 1 : Number(nextMonth);
+    const matchingTab = findTabForMonth(spreadsheetInfo.tabs, targetMonth);
+    if (matchingTab && matchingTab.title !== activeTabTitle) {
+      handleSwitchTab(matchingTab.title);
+    }
+  };
+
   const handleUpdateCell = useCallback(
     (clientId: string, colKey: ColumnKey, value: string) => {
       setRows((prev) =>
         prev.map((row) => {
           if (row.clientId !== clientId) return row;
           const nextValues = { ...row.values, [colKey]: value };
-          if (!nextValues.timestamp.trim() && colKey !== 'timestamp' && value.trim()) {
+          if (
+            (!nextValues.timestamp.trim() ||
+              isSerialNumberValue(nextValues.timestamp)) &&
+            colKey !== 'timestamp' &&
+            value.trim()
+          ) {
             nextValues.timestamp = formatTimestamp();
           }
           return { ...row, values: nextValues };
@@ -655,7 +703,11 @@ export default function App() {
           const hasNonEmptyPatch = Object.values(patch).some(
             (v) => v && v.trim() !== ''
           );
-          if (!nextValues.timestamp.trim() && hasNonEmptyPatch) {
+          if (
+            (!nextValues.timestamp.trim() ||
+              isSerialNumberValue(nextValues.timestamp)) &&
+            hasNonEmptyPatch
+          ) {
             nextValues.timestamp = formatTimestamp();
           }
           return { ...row, values: nextValues };
@@ -725,14 +777,21 @@ export default function App() {
     [rows]
   );
 
-  const tabDefaultDate = useMemo(
-    () =>
-      parseTabDefaultMonthYear(activeTabTitle, 2026) ?? {
-        month: 12,
-        year: 2026,
-      },
-    [activeTabTitle]
-  );
+  const tabDefaultDate = useMemo(() => {
+    const now = new Date();
+    const currentMonth = now.getMonth() + 1;
+    const currentYear = now.getFullYear();
+    const parsed = parseTabDefaultMonthYear(activeTabTitle, currentYear);
+    if (parsed) {
+      const hasExplicitYear = /\b(20\d{2}|19\d{2})\b/.test(activeTabTitle);
+      const inferredYear =
+        !hasExplicitYear && parsed.month > currentMonth
+          ? currentYear - 1
+          : parsed.year;
+      return { month: parsed.month, year: inferredYear };
+    }
+    return { month: currentMonth, year: currentYear };
+  }, [activeTabTitle]);
 
   const availableYears = useMemo(() => {
     const years = new Set<number>([new Date().getFullYear(), tabDefaultDate.year]);
@@ -758,6 +817,15 @@ export default function App() {
     setYearFilter('all');
     setProductFilter('all');
     setConfirmationFilter('all');
+    if (spreadsheetInfo) {
+      const currentTab = findTabForMonth(
+        spreadsheetInfo.tabs,
+        new Date().getMonth() + 1
+      );
+      if (currentTab && currentTab.title !== activeTabTitle) {
+        handleSwitchTab(currentTab.title);
+      }
+    }
   };
 
   const filteredRows = useMemo(() => {
@@ -1141,7 +1209,33 @@ export default function App() {
     );
   }
 
-  if (needsAuth && (!appsScriptUrl || (Boolean(appsScriptError) && !spreadsheetInfo))) {
+  if (appsScriptUrl && !token && !spreadsheetInfo && appsScriptError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
+        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-xl shadow-sm p-6 text-center space-y-3">
+          <img
+            src="/assets/aistudio/hektorindia_logo-removebg-preview_f57469c5.png"
+            alt="Hektor Logo"
+            className="h-10 w-auto object-contain mx-auto"
+          />
+          <p className="text-sm font-semibold text-slate-900">
+            Unable to load Google Sheet
+          </p>
+          <p className="text-xs text-slate-500">{appsScriptError}</p>
+          <button
+            type="button"
+            onClick={() => connectToAppsScript(appsScriptUrl)}
+            className="px-4 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (needsAuth && !appsScriptUrl) {
     return (
       <SignedOutLanding
         onSignIn={handleLogin}
@@ -1156,21 +1250,19 @@ export default function App() {
 
   return (
     <div className="h-screen flex flex-col bg-slate-50 overflow-hidden">
-      {/* Top Bar (3 zones: Brand Logo/Sheet · Sync Status · Actions) */}
-      <header className="bg-white border-b border-slate-200 px-4 py-2 flex items-center justify-between gap-6 shrink-0">
+      {/* Top Bar (Brand Logo/Sheet on left · Sync buffer, Live Sync & Open in Sheets on right) */}
+      <header className="bg-white border-b border-slate-200 shadow-[0_1px_2px_rgba(15,23,42,0.04)] px-4 py-1 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <img
             src="/assets/aistudio/hektorindia_logo-removebg-preview_f57469c5.png"
-            alt="Brand Logo"
-            className="h-8 w-auto object-contain shrink-0"
+            alt="Hektor Logo"
+            className="h-9 w-auto object-contain shrink-0"
           />
           {spreadsheetInfo && (
             <div className="min-w-0 flex items-center gap-2.5">
-              <span className="text-slate-300" aria-hidden="true">
-                /
-              </span>
+              <span className="h-5 w-px bg-slate-200 shrink-0" aria-hidden="true" />
               <span
-                className="text-sm font-semibold text-slate-800 truncate max-w-[260px]"
+                className="text-[13px] font-semibold text-slate-900 tracking-tight truncate max-w-[260px]"
                 title={spreadsheetInfo.title}
               >
                 {spreadsheetInfo.title}
@@ -1179,21 +1271,53 @@ export default function App() {
           )}
         </div>
 
-        <div className="hidden lg:flex items-center gap-3 text-xs text-slate-500 whitespace-nowrap shrink-0">
+        <div className="flex items-center gap-3 text-xs text-slate-500 whitespace-nowrap shrink-0">
           {spreadsheetInfo && (
             <>
-              <span>
-                {isSyncingPull
-                  ? 'Syncing with Google Sheets...'
-                  : lastSyncedAt
-                  ? `Synced ${lastSyncedAt.toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                    })}`
-                  : 'Connected'}
+              <span
+                className="inline-flex items-center gap-1.5 text-slate-600"
+                title={
+                  isSyncingPull || isLoadingSheet
+                    ? 'Syncing with Google Sheets...'
+                    : lastSyncedAt
+                    ? `Last synced at ${lastSyncedAt.toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}`
+                    : 'Connected'
+                }
+              >
+                {isSyncingPull || isLoadingSheet ? (
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border-2 border-emerald-200 border-t-emerald-600 animate-spin shrink-0"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border-2 border-emerald-500/80 bg-emerald-50 inline-flex items-center justify-center shrink-0"
+                    aria-hidden="true"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                  </span>
+                )}
+                <span className="hidden sm:inline font-mono-tabular text-[11px]">
+                  {isSyncingPull || isLoadingSheet
+                    ? 'Syncing...'
+                    : lastSyncedAt
+                    ? `Synced ${lastSyncedAt.toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}`
+                    : 'Connected'}
+                </span>
               </span>
-              <span aria-hidden="true">·</span>
+
+              <span className="hidden md:inline text-slate-300" aria-hidden="true">
+                ·
+              </span>
+
               <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-700 font-medium">
                 <input
                   type="checkbox"
@@ -1203,7 +1327,11 @@ export default function App() {
                 />
                 <span>Live Sync (5s)</span>
               </label>
-              <span aria-hidden="true">·</span>
+
+              <span className="hidden md:inline text-slate-300" aria-hidden="true">
+                ·
+              </span>
+
               <a
                 href={`https://docs.google.com/spreadsheets/d/${spreadsheetInfo.spreadsheetId}/edit`}
                 target="_blank"
@@ -1215,32 +1343,39 @@ export default function App() {
               </a>
             </>
           )}
-        </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          {spreadsheetInfo && !appsScriptUrl && (
-            <button
-              type="button"
-              onClick={() => setShowConnectSwitcher((v) => !v)}
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <FolderSync className="w-3.5 h-3.5 text-slate-500" />
-              <span>Switch Sheet</span>
-            </button>
+          {token && (
+            <>
+              <span className="hidden sm:inline text-slate-300" aria-hidden="true">
+                |
+              </span>
+              {spreadsheetInfo && !appsScriptUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowConnectSwitcher((v) => !v)}
+                  className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <FolderSync className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Switch Sheet</span>
+                </button>
+              )}
+
+              {user?.email && (
+                <span className="hidden md:inline text-xs text-slate-500 truncate max-w-[150px]">
+                  {user.email}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5 text-slate-500" />
+                <span>Sign out</span>
+              </button>
+            </>
           )}
-
-          <span className="hidden sm:inline text-xs text-slate-500 truncate max-w-[160px]">
-            {user?.email || (appsScriptUrl ? 'Apps Script Sync' : '')}
-          </span>
-
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <LogOut className="w-3.5 h-3.5 text-slate-500" />
-            <span>{appsScriptUrl && !token ? 'Disconnect' : 'Sign out'}</span>
-          </button>
         </div>
       </header>
 
@@ -1262,27 +1397,27 @@ export default function App() {
         </main>
       ) : (
         <>
-          {/* Filter & Search Toolbar */}
-          <section className="bg-white border-b border-slate-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[280px]">
+          {/* Filter & Search Toolbar (compact height for maximum grid space) */}
+          <section className="bg-slate-50/70 border-b border-slate-200 px-4 py-1 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[260px]">
               {/* Search Bar */}
-              <div className="relative flex-1 min-w-[210px] max-w-xs">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="relative flex-1 min-w-[190px] max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search name, handle, product, tracking..."
-                  className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                  className="w-full pl-7 pr-6 py-1 text-xs bg-white border border-slate-300 rounded-md shadow-[0_1px_1px_rgba(15,23,42,0.03)] focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     aria-label="Clear search"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-3 h-3" />
                   </button>
                 )}
               </div>
@@ -1290,9 +1425,9 @@ export default function App() {
               {/* Month Filter */}
               <select
                 value={monthFilter}
-                onChange={(e) => setMonthFilter(e.target.value)}
+                onChange={(e) => handleMonthFilterChange(e.target.value)}
                 aria-label="Filter by month"
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:border-emerald-600"
+                className="px-2 py-1 text-xs font-medium bg-white border border-slate-300 rounded-md shadow-[0_1px_1px_rgba(15,23,42,0.03)] text-slate-700 focus:outline-none focus:border-emerald-600"
               >
                 <option value="all">All Months</option>
                 {MONTH_OPTIONS.map((m) => (
@@ -1307,7 +1442,7 @@ export default function App() {
                 value={yearFilter}
                 onChange={(e) => setYearFilter(e.target.value)}
                 aria-label="Filter by year"
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 font-mono-tabular focus:outline-none focus:border-emerald-600"
+                className="px-2 py-1 text-xs bg-white border border-slate-300 rounded-md text-slate-700 font-mono-tabular focus:outline-none focus:border-emerald-600"
               >
                 <option value="all">All Years</option>
                 {availableYears.map((yr) => (
@@ -1322,7 +1457,7 @@ export default function App() {
                 value={productFilter}
                 onChange={(e) => setProductFilter(e.target.value)}
                 aria-label="Filter by product"
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 max-w-[180px] focus:outline-none focus:border-emerald-600"
+                className="px-2 py-1 text-xs bg-white border border-slate-300 rounded-md text-slate-700 max-w-[175px] focus:outline-none focus:border-emerald-600"
               >
                 <option value="all">All Products</option>
                 {PRODUCT_GROUPS.map((g) => (
@@ -1337,7 +1472,7 @@ export default function App() {
                 value={confirmationFilter}
                 onChange={(e) => setConfirmationFilter(e.target.value)}
                 aria-label="Filter by confirmation mail"
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:border-emerald-600"
+                className="px-2 py-1 text-xs bg-white border border-slate-300 rounded-md text-slate-700 focus:outline-none focus:border-emerald-600"
               >
                 <option value="all">Mail: All</option>
                 <option value="yes">Mail: Yes</option>
@@ -1349,7 +1484,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={clearAllFilters}
-                  className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 underline whitespace-nowrap shrink-0"
+                  className="px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 underline whitespace-nowrap shrink-0"
                 >
                   Clear filters
                 </button>
@@ -1357,7 +1492,7 @@ export default function App() {
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               {selectedRowIds.size > 0 && (
                 <button
                   type="button"
@@ -1367,7 +1502,7 @@ export default function App() {
                       rowIds: Array.from(selectedRowIds),
                     })
                   }
-                  className="px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="px-2.5 py-1 text-xs font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete ({selectedRowIds.size})</span>
@@ -1379,7 +1514,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowColumnsMenu((v) => !v)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                     hiddenColumns.size > 0
                       ? 'text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100'
                       : 'text-slate-700 bg-white border-slate-300 hover:bg-slate-50'
@@ -1451,7 +1586,7 @@ export default function App() {
                 type="button"
                 onClick={() => setFitColumnsTrigger((n) => n + 1)}
                 title="Auto-fit all column widths to content"
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
                 Fit Columns
               </button>
@@ -1470,7 +1605,7 @@ export default function App() {
                 }
                 disabled={isLoadingSheet}
                 title="Fetch latest changes from Google Sheets"
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${isLoadingSheet ? 'animate-spin' : ''}`}
@@ -1481,7 +1616,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>CSV</span>
@@ -1490,7 +1625,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleAddRow}
-                className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="px-2.5 py-1 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Row</span>
@@ -1501,7 +1636,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setModalAction({ kind: 'discard_changes' })}
-                    className="px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="px-2.5 py-1 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Discard</span>
@@ -1510,7 +1645,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setModalAction({ kind: 'sync_changes' })}
-                    className="px-3.5 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="px-3 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <UploadCloud className="w-3.5 h-3.5" />
                     <span>Save &amp; Sync ({dirtyRows.length})</span>
@@ -1582,26 +1717,26 @@ export default function App() {
             hasActiveFilters={hasActiveFilters}
           />
 
-          {/* Bottom Google Sheets Primary Tab & Count Bar */}
-          <footer className="bg-slate-100 border-t border-slate-300 px-4 py-1.5 flex items-center justify-between gap-4 shrink-0">
-            <div className="flex items-center gap-1 overflow-x-auto">
-              {spreadsheetInfo.tabs.slice(0, 1).map((tab) => {
-                const isActive = tab.title === activeTabTitle;
-                return (
-                  <button
-                    key={tab.sheetId}
-                    type="button"
-                    onClick={() => handleSwitchTab(tab.title)}
-                    className={`px-3 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      isActive
-                        ? 'bg-white text-emerald-800 font-semibold border border-slate-300'
-                        : 'text-slate-600 hover:bg-slate-200/70'
-                    }`}
-                  >
-                    {tab.title}
-                  </button>
-                );
-              })}
+          {/* Bottom Active Month Tab & Count Bar */}
+          <footer className="bg-white border-t border-slate-200 px-4 py-1 flex items-center justify-between gap-4 shrink-0">
+            <div className="flex items-center gap-2 overflow-x-auto">
+              {(spreadsheetInfo.tabs.some(
+                (t) => t.title === activeTabTitle && isMonthTabTitle(t.title)
+              )
+                ? spreadsheetInfo.tabs.filter(
+                    (t) => t.title === activeTabTitle && isMonthTabTitle(t.title)
+                  )
+                : spreadsheetInfo.tabs.filter((t) => t.title === activeTabTitle)
+              ).map((tab) => (
+                <button
+                  key={tab.sheetId}
+                  type="button"
+                  onClick={() => handleSwitchTab(tab.title)}
+                  className="px-3 py-0.5 text-xs font-semibold rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap shrink-0"
+                >
+                  {tab.title}
+                </button>
+              ))}
             </div>
 
             <div className="flex items-center gap-2 text-xs text-slate-600 font-mono-tabular whitespace-nowrap shrink-0">

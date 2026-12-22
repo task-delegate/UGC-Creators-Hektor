@@ -7,6 +7,7 @@ import {
   Plus,
   EyeOff,
   Mail,
+  Clock,
 } from 'lucide-react';
 import {
   ColumnKey,
@@ -21,6 +22,7 @@ import {
   getSizesForProductAndColor,
   searchProducts,
 } from '../data/productCatalog';
+import { formatTimestamp, isSerialNumberValue } from '../services/googleSheetsApi';
 
 interface ActiveCell {
   clientId: string;
@@ -116,15 +118,19 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     const headerChars = col.label.length;
     let maxCellChars = 0;
     for (const r of rows) {
-      const len = (r.values[col.key] || '').length;
-      if (len > maxCellChars) maxCellChars = len;
+      const raw = r.values[col.key] || '';
+      const display =
+        col.key === 'timestamp' && isSerialNumberValue(raw)
+          ? 'DD/MM/YYYY HH:mm:ss'
+          : raw;
+      if (display.length > maxCellChars) maxCellChars = display.length;
     }
     const computed = Math.max(
-      headerChars * 8.4 + 28,
-      maxCellChars * 7.6 + 34,
-      84
+      headerChars * 8.1 + 32,
+      maxCellChars * 6.4 + 28,
+      col.key === 'mailSend' ? 148 : 88
     );
-    return Math.min(520, Math.round(computed));
+    return Math.min(480, Math.round(computed));
   };
 
   const handleAutoFitColumn = (col: SheetColumnDef) => {
@@ -510,9 +516,30 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     const val = row.values[col.key] ?? '';
 
     if (col.key === 'timestamp') {
+      const trimmed = val.trim();
+      const missingOrSerial = !trimmed || isSerialNumberValue(trimmed);
+      if (missingOrSerial) {
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onUpdateCell(row.clientId, 'timestamp', formatTimestamp());
+            }}
+            title="Click to stamp current date & time"
+            className="w-full h-[19px] inline-flex items-center gap-1 text-[11px] font-normal text-slate-400 hover:text-emerald-700 transition-colors truncate cursor-pointer min-w-0"
+          >
+            <Clock className="w-3 h-3 shrink-0" />
+            <span className="truncate">Set timestamp</span>
+          </button>
+        );
+      }
       return (
-        <span className="font-mono-tabular text-[11px] text-slate-500 truncate">
-          {val || 'Auto date & time'}
+        <span
+          title={val}
+          className="block text-[11px] font-normal leading-none text-slate-800 truncate tabular-nums"
+        >
+          {val}
         </span>
       );
     }
@@ -520,34 +547,35 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     if (col.key === 'confirmationMailReceived') {
       const normalized = val.trim().toLowerCase();
       return (
-        <div className="flex items-center justify-between gap-2 w-full">
+        <div className="flex items-center justify-between gap-1.5 w-full min-w-0 overflow-hidden">
           <span
-            className={`text-xs font-semibold truncate ${
+            className={`text-[11px] font-normal leading-none truncate ${
               normalized === 'yes'
                 ? 'text-emerald-700'
                 : normalized === 'no'
                 ? 'text-rose-700'
-                : 'text-slate-400 font-normal'
+                : 'text-slate-400'
             }`}
           >
             {val || 'Yes / No'}
           </span>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
         </div>
       );
     }
 
     if (col.key === 'product' || col.key === 'colorName' || col.key === 'size') {
       return (
-        <div className="flex items-center justify-between gap-1.5 w-full">
+        <div className="flex items-center justify-between gap-1.5 w-full min-w-0 overflow-hidden">
           <span
-            className={`text-xs truncate ${
-              val ? 'text-slate-900 font-medium' : 'text-slate-400'
+            title={val || col.placeholder}
+            className={`text-[11px] font-normal leading-none truncate ${
+              val ? 'text-slate-900' : 'text-slate-400'
             }`}
           >
             {val || col.placeholder}
           </span>
-          <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
         </div>
       );
     }
@@ -555,7 +583,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     if (col.key === 'instagramHandle') {
       const trimmed = val.trim();
       if (!trimmed) {
-        return <span className="text-xs text-slate-400" />;
+        return <span className="block text-[11px] font-normal text-slate-400" />;
       }
       const igHref = /^https?:\/\//i.test(trimmed)
         ? trimmed
@@ -572,7 +600,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
           title={`Open ${trimmed} on Instagram`}
-          className="text-xs font-medium text-blue-600 hover:text-blue-800 underline truncate block"
+          className="text-[11px] font-normal leading-none text-blue-600 hover:text-blue-800 underline truncate block max-w-full"
         >
           {val}
         </a>
@@ -582,14 +610,14 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     if (col.key === 'emailId') {
       const trimmed = val.trim();
       if (!trimmed) {
-        return <span className="text-xs text-slate-400" />;
+        return <span className="block text-[11px] font-normal text-slate-400" />;
       }
       return (
         <a
           href={`mailto:${trimmed}`}
           onClick={(e) => e.stopPropagation()}
           title={`Email ${trimmed}`}
-          className="text-xs font-medium text-blue-600 hover:text-blue-800 underline truncate block"
+          className="text-[11px] font-normal leading-none text-blue-600 hover:text-blue-800 underline truncate block max-w-full"
         >
           {val}
         </a>
@@ -602,9 +630,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       const parts = val ? val.split(urlSplitRegex) : [];
 
       return (
-        <div className="flex items-center justify-between gap-1.5 w-full group/tracking">
+        <div className="flex items-center justify-between gap-1 w-full min-w-0 overflow-hidden group/tracking">
           {val ? (
-            <span className="text-xs font-mono-tabular truncate text-slate-900">
+            <span className="text-[11px] font-normal leading-none truncate text-slate-900 min-w-0 flex-1">
               {parts.map((part, idx) => {
                 if (/^(https?:\/\/|www\.)/i.test(part)) {
                   const href = /^https?:\/\//i.test(part)
@@ -619,7 +647,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         onOpenTrackingLink(href);
                       }}
                       title={`Preview tracking link: ${href}`}
-                      className="text-blue-600 hover:text-blue-800 underline font-medium cursor-pointer text-left"
+                      className="text-blue-600 hover:text-blue-800 underline font-normal cursor-pointer text-left"
                     >
                       {part}
                     </button>
@@ -629,7 +657,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
               })}
             </span>
           ) : (
-            <span className="text-xs text-slate-400 truncate">
+            <span className="text-[11px] font-normal leading-none text-slate-400 truncate min-w-0 flex-1">
               {col.placeholder}
             </span>
           )}
@@ -654,12 +682,12 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     if (col.key === 'mailSend') {
       const statusText = val.trim();
       return (
-        <div className="flex items-center justify-between gap-1.5 w-full">
+        <div className="flex items-center justify-between gap-1 w-full min-w-0 overflow-hidden">
           {statusText ? (
             <>
               <span
                 title={statusText}
-                className="text-[11px] font-medium text-emerald-700 truncate"
+                className="text-[11px] font-normal leading-none text-emerald-700 truncate min-w-0 flex-1"
               >
                 {statusText}
               </span>
@@ -670,9 +698,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                   onOpenMailModal(row);
                 }}
                 title="Send or resend mail"
-                className="px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded inline-flex items-center gap-1 shrink-0 transition-colors"
+                className="h-[18px] px-1.5 text-[10.5px] font-semibold leading-none text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
               >
-                <Mail className="w-3 h-3" />
+                <Mail className="w-2.5 h-2.5" />
                 <span>Send</span>
               </button>
             </>
@@ -683,9 +711,9 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                 e.stopPropagation();
                 onOpenMailModal(row);
               }}
-              className="w-full px-2 py-0.5 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap"
+              className="w-full h-[19px] px-2 text-[10.5px] font-semibold leading-none text-white bg-emerald-600 hover:bg-emerald-700 rounded inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Mail className="w-3 h-3" />
+              <Mail className="w-2.5 h-2.5" />
               <span>Mail Send</span>
             </button>
           )}
@@ -695,7 +723,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
     return (
       <span
-        className={`text-xs truncate ${
+        title={val}
+        className={`block text-[11px] font-normal leading-none truncate ${
           val ? 'text-slate-900' : 'text-slate-400'
         }`}
       >
@@ -730,7 +759,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
         onKeyDown={handleGridKeyDown}
         onPaste={handleGridPaste}
         onCopy={handleGridCopy}
-        className="flex-1 overflow-auto focus:outline-none relative bg-slate-50/40"
+        className="flex-1 overflow-y-scroll overflow-x-auto sheet-scroll focus:outline-none relative bg-slate-100/60"
       >
         <table
           style={{
@@ -742,7 +771,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
               )
             }px`,
           }}
-          className="border-collapse table-fixed bg-white"
+          className="font-calibri border-collapse table-fixed bg-white shadow-xs"
         >
           <colgroup>
             <col style={{ width: '64px' }} />
@@ -753,10 +782,10 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
               />
             ))}
           </colgroup>
-          <thead className="sticky top-0 z-20">
-            {/* Row 0: Google Sheets Column Letters (A..L) */}
-            <tr className="bg-slate-100 border-b border-slate-300 h-6">
-              <th className="sticky left-0 z-30 w-16 min-w-16 bg-slate-100 border-r border-slate-300 px-1.5 text-center">
+          <thead className="sticky top-0 z-30">
+            {/* Row 0: Google Sheets Column Letters (A..M) */}
+            <tr className="bg-slate-100 border-b border-slate-300 h-[22px]">
+              <th className="sticky left-0 z-40 w-16 min-w-16 max-w-16 box-border overflow-hidden bg-slate-100 border-r border-slate-300 px-1 text-center">
                 <input
                   type="checkbox"
                   checked={allVisibleSelected}
@@ -771,8 +800,8 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                 return (
                   <th
                     key={col.key}
-                    style={{ width: `${width}px`, minWidth: `${width}px` }}
-                    className={`group/colhead relative border-r border-slate-300 text-[11px] font-mono-tabular font-semibold select-none ${
+                    style={{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }}
+                    className={`group/colhead relative box-border overflow-hidden whitespace-nowrap border-r border-slate-300 text-[10.5px] font-mono-tabular font-semibold select-none ${
                       isColActive
                         ? 'bg-emerald-100 text-emerald-900'
                         : 'bg-slate-100 text-slate-600'
@@ -787,7 +816,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                           onHideColumn(col.key);
                         }}
                         title={`Hide ${col.label} column`}
-                        className="opacity-0 group-hover/colhead:opacity-100 absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-200 transition-opacity"
+                        className="opacity-0 group-hover/colhead:opacity-100 absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-slate-400 hover:text-slate-800 hover:bg-slate-200 transition-opacity z-10"
                       >
                         <EyeOff className="w-3 h-3" />
                       </button>
@@ -799,16 +828,16 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         handleAutoFitColumn(col);
                       }}
                       title="Drag to resize · Double-click to fit"
-                      className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-emerald-500/70 transition-colors"
+                      className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-emerald-500/70 transition-colors z-10"
                     />
                   </th>
                 );
               })}
             </tr>
 
-            {/* Row 1: Sheet Header Row (Proper Case + Bold + Emerald Fill + Centered) */}
-            <tr className="bg-emerald-800 border-b-2 border-emerald-950 h-8">
-              <th className="sticky left-0 z-30 w-16 min-w-16 bg-emerald-900 border-r border-emerald-700 text-[11px] font-mono-tabular font-bold text-emerald-100 text-center">
+            {/* Row 1: Sheet Header Row (Calibri 12.5px Bold + Emerald Fill + Centered) */}
+            <tr className="bg-[#065f46] border-b-2 border-[#044432] h-[34px]">
+              <th className="sticky left-0 z-40 w-16 min-w-16 max-w-16 box-border overflow-hidden bg-[#054e3a] border-r border-emerald-700/80 text-[11px] font-mono-tabular font-bold text-emerald-100 text-center">
                 1
               </th>
               {visibleColumns.map((col) => {
@@ -816,11 +845,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                 return (
                   <th
                     key={col.key}
-                    style={{ width: `${width}px`, minWidth: `${width}px` }}
-                    className="relative bg-emerald-800 border-r border-emerald-700 px-2 text-center text-[11px] font-bold text-white tracking-wide truncate select-none"
+                    style={{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }}
+                    className="relative box-border overflow-hidden whitespace-nowrap bg-[#065f46] border-r border-emerald-700/80 px-2 text-center text-[12.5px] font-bold text-white tracking-[0.01em] truncate select-none"
                     title={col.label}
                   >
-                    {col.label}
+                    <span className="block truncate">{col.label}</span>
                     <div
                       onMouseDown={(e) => handleStartColumnResize(e, col.key)}
                       onDoubleClick={(e) => {
@@ -828,7 +857,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         handleAutoFitColumn(col);
                       }}
                       title="Drag to resize · Double-click to fit"
-                      className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-emerald-400 transition-colors"
+                      className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-emerald-300 transition-colors z-10"
                     />
                   </th>
                 );
@@ -838,28 +867,28 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
 
           <tbody>
             {isLoading && rows.length === 0 ? (
-              Array.from({ length: 12 }).map((_, idx) => (
-                <tr key={`skeleton-${idx}`} className="h-[30px] border-b border-slate-200">
-                  <td className="sticky left-0 z-10 bg-slate-50 border-r border-slate-200 text-center text-[11px] font-mono-tabular text-slate-400">
+              Array.from({ length: 14 }).map((_, idx) => (
+                <tr key={`skeleton-${idx}`} className="h-[25px] border-b border-slate-200/90">
+                  <td className="sticky left-0 z-20 w-16 min-w-16 max-w-16 box-border overflow-hidden bg-slate-50 border-r border-slate-300 text-center text-[10.5px] font-mono-tabular text-slate-400">
                     {idx + 2}
                   </td>
                   {visibleColumns.map((col) => (
                     <td
                       key={col.key}
-                      className="border-r border-slate-200 px-2.5 py-1"
+                      className="box-border overflow-hidden border-r border-slate-200/90 px-2 py-0"
                     >
-                      <div className="h-3 bg-slate-100 rounded animate-pulse w-3/4" />
+                      <div className="h-2.5 bg-slate-100 rounded animate-pulse w-3/4" />
                     </td>
                   ))}
                 </tr>
               ))
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={visibleColumns.length + 1} className="py-16 px-6 text-center">
+                <td colSpan={visibleColumns.length + 1} className="py-16 px-6 text-center bg-white">
                   <div className="max-w-md mx-auto">
                     <p className="text-sm font-semibold text-slate-900 mb-1">
                       {totalRowCount === 0
-                        ? 'No entries in this sheet yet'
+                        ? 'No entries in this month sheet yet'
                         : 'No rows match your current filters'}
                     </p>
                     <p className="text-xs text-slate-500 mb-4">
@@ -893,35 +922,38 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                 const isSelected = selectedRowIds.has(row.clientId);
                 const isRecentlySynced = recentlySyncedRowIds.has(row.clientId);
                 const displayRowNumber = row.sheetRowNumber ?? rIdx + 2;
+                const rowBaseBg = isSelected
+                  ? 'bg-slate-200/85 hover:bg-slate-200'
+                  : isRecentlySynced
+                  ? 'bg-emerald-50/80'
+                  : rIdx % 2 === 1
+                  ? 'bg-slate-50/55 hover:bg-emerald-50/30'
+                  : 'bg-white hover:bg-emerald-50/30';
 
                 return (
                   <tr
                     key={row.clientId}
-                    className={`h-[30px] border-b border-slate-200 transition-colors ${
-                      isSelected
-                        ? 'bg-emerald-50/40'
-                        : isRecentlySynced
-                        ? 'bg-emerald-50/60'
-                        : 'hover:bg-slate-50/70'
-                    }`}
+                    className={`h-[25px] border-b border-slate-200/90 transition-colors ${rowBaseBg}`}
                   >
                     {/* Sticky Row Gutter */}
                     <td
-                      className={`sticky left-0 z-10 border-r border-slate-300 px-1.5 text-center select-none ${
-                        activeCell?.clientId === row.clientId
+                      className={`sticky left-0 z-20 w-16 min-w-16 max-w-16 box-border overflow-hidden border-r border-slate-300 px-1 text-center select-none ${
+                        isSelected
+                          ? 'bg-slate-300/90 text-slate-900 font-semibold'
+                          : activeCell?.clientId === row.clientId
                           ? 'bg-emerald-100 text-emerald-900 font-semibold'
-                          : 'bg-slate-50 text-slate-500'
+                          : 'bg-slate-100 text-slate-500'
                       }`}
                     >
-                      <div className="flex items-center justify-center gap-1.5">
+                      <div className="flex items-center justify-center gap-1.5 h-[24px]">
                         <input
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => onToggleRowSelect(row.clientId)}
                           aria-label={`Select row ${displayRowNumber}`}
-                          className="w-3.5 h-3.5 accent-emerald-600 rounded cursor-pointer"
+                          className="w-3 h-3 accent-slate-700 rounded cursor-pointer shrink-0"
                         />
-                        <span className="text-[11px] font-mono-tabular min-w-[20px] text-right">
+                        <span className="text-[10.5px] font-mono-tabular min-w-[20px] text-right leading-none">
                           {row.isNew ? 'New' : displayRowNumber}
                         </span>
                       </div>
@@ -938,10 +970,12 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                         row.isNew
                           ? row.values[col.key].trim() !== ''
                           : row.values[col.key] !== row.remoteValues[col.key];
+                      const width = colWidths[col.key] ?? col.widthPx;
 
                       return (
                         <td
                           key={col.key}
+                          style={{ width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px` }}
                           ref={(el) => {
                             cellRefs.current[`${row.clientId}:${col.key}`] = el;
                           }}
@@ -960,26 +994,30 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                             }
                           }}
                           onDoubleClick={() => startEditing(row.clientId, col.key)}
-                          className={`relative border-r border-slate-200 px-2 py-0.5 align-middle cursor-cell ${
-                            isCellDirty ? 'bg-amber-50/70' : ''
+                          className={`relative box-border overflow-hidden whitespace-nowrap border-r border-slate-200/90 px-2 py-0 align-middle cursor-cell ${
+                            isSelected
+                              ? 'bg-slate-200/85'
+                              : isCellDirty
+                              ? 'bg-amber-50/80'
+                              : ''
                           } ${
                             isActive
-                              ? 'outline-2 -outline-offset-2 outline-emerald-600 z-10'
+                              ? 'shadow-[inset_0_0_0_1.5px_#059669] z-10'
                               : ''
                           }`}
                         >
                           {isCellDirty && (
                             <span
                               title="Unsaved local edit"
-                              className="absolute top-0 right-0 w-0 h-0 border-t-[6px] border-t-amber-500 border-l-[6px] border-l-transparent pointer-events-none"
+                              className="absolute top-0 right-0 w-0 h-0 border-t-[5px] border-t-amber-500 border-l-[5px] border-l-transparent pointer-events-none z-10"
                             />
                           )}
 
                           {isEditing ? (
                             col.kind === 'yesno' ? (
-                              <div className="flex items-center justify-between gap-1 text-xs font-medium text-slate-800">
-                                <span>{draftValue || 'Select Yes / No'}</span>
-                                <ChevronDown className="w-3.5 h-3.5 text-emerald-600" />
+                              <div className="flex items-center justify-between gap-1 text-[11px] font-normal leading-none text-slate-800 min-w-0 overflow-hidden">
+                                <span className="truncate">{draftValue || 'Select Yes / No'}</span>
+                                <ChevronDown className="w-3 h-3 text-emerald-600 shrink-0" />
                               </div>
                             ) : (
                               <input
@@ -1050,7 +1088,7 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                                   }
                                 }}
                                 placeholder={col.placeholder}
-                                className="w-full text-xs text-slate-900 bg-white focus:outline-none"
+                                className="w-full h-[22px] text-[11px] font-normal leading-none text-slate-900 bg-white focus:outline-none"
                               />
                             )
                           ) : (

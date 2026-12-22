@@ -9,6 +9,9 @@ import {
   ExternalLink,
   CheckSquare,
   Square,
+  Plus,
+  Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import { SheetRow } from '../types/sheet';
 import { APPS_SCRIPT_CODE } from '../services/appsScriptApi';
@@ -19,7 +22,9 @@ export interface TeamRecipient {
   email: string;
 }
 
-export const TEAM_RECIPIENTS: TeamRecipient[] = [
+const TEAM_RECIPIENTS_STORAGE_KEY = 'collabsheet_team_recipients_v1';
+
+export const DEFAULT_TEAM_RECIPIENTS: TeamRecipient[] = [
   {
     id: 'sgu-ugincharge',
     name: 'sgu ugincharge',
@@ -67,6 +72,25 @@ export const TEAM_RECIPIENTS: TeamRecipient[] = [
   },
 ];
 
+function loadSavedRecipients(): TeamRecipient[] {
+  try {
+    const raw = localStorage.getItem(TEAM_RECIPIENTS_STORAGE_KEY);
+    if (!raw) return DEFAULT_TEAM_RECIPIENTS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_TEAM_RECIPIENTS;
+    const valid = parsed.filter(
+      (item): item is TeamRecipient =>
+        item &&
+        typeof item.id === 'string' &&
+        typeof item.name === 'string' &&
+        typeof item.email === 'string'
+    );
+    return valid.length > 0 ? valid : DEFAULT_TEAM_RECIPIENTS;
+  } catch {
+    return DEFAULT_TEAM_RECIPIENTS;
+  }
+}
+
 interface MailSendModalProps {
   row: SheetRow | null;
   hasAppsScript: boolean;
@@ -106,20 +130,10 @@ function buildEmailContent(
     { label: 'Name', value: v.name || '-' },
     { label: 'Contact', value: v.contact || '-' },
     { label: 'Address', value: v.address || '-' },
-    { label: 'Instagram Handle', value: v.instagramHandle || '-' },
-    { label: 'Email ID', value: v.emailId || '-' },
-    { label: 'Collab Type / Pay', value: v.collabTypePay || '-' },
     { label: 'Product', value: v.product || '-' },
     { label: 'Color Name', value: v.colorName || '-' },
     { label: 'Size', value: v.size || '-' },
   ];
-
-  if (v.trackingDetails.trim()) {
-    tableRows.push({
-      label: 'Tracking Details',
-      value: v.trackingDetails.trim(),
-    });
-  }
 
   const rowsHtml = tableRows
     .map(
@@ -193,9 +207,19 @@ export const MailSendModal: React.FC<MailSendModalProps> = ({
   onSend,
   onClose,
 }) => {
+  const [recipients, setRecipients] = useState<TeamRecipient[]>(() =>
+    loadSavedRecipients()
+  );
   const [selectedTeamIds, setSelectedTeamIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [showAddRecipient, setShowAddRecipient] = useState(false);
+  const [newRecipientName, setNewRecipientName] = useState('');
+  const [newRecipientEmail, setNewRecipientEmail] = useState('');
+  const [recipientFormError, setRecipientFormError] = useState<string | null>(
+    null
+  );
+
   const [subject, setSubject] = useState('');
   const [customNote, setCustomNote] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -204,10 +228,25 @@ export const MailSendModal: React.FC<MailSendModalProps> = ({
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(
+        TEAM_RECIPIENTS_STORAGE_KEY,
+        JSON.stringify(recipients)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [recipients]);
+
+  useEffect(() => {
     if (!row) return;
     setSelectedTeamIds(new Set());
     setCustomNote('');
     setLocalError(null);
+    setShowAddRecipient(false);
+    setNewRecipientName('');
+    setNewRecipientEmail('');
+    setRecipientFormError(null);
     const creatorName = row.values.name.trim();
     setSubject(creatorName ? `UGC Creator - ${creatorName}` : 'UGC Creator -');
   }, [row]);
@@ -222,8 +261,8 @@ export const MailSendModal: React.FC<MailSendModalProps> = ({
   }, [row, isSending, onClose]);
 
   const selectedMembers = useMemo(
-    () => TEAM_RECIPIENTS.filter((m) => selectedTeamIds.has(m.id)),
-    [selectedTeamIds]
+    () => recipients.filter((m) => selectedTeamIds.has(m.id)),
+    [recipients, selectedTeamIds]
   );
 
   const emailContent = useMemo(() => {
@@ -252,11 +291,60 @@ export const MailSendModal: React.FC<MailSendModalProps> = ({
   };
 
   const toggleAllMembers = () => {
-    if (selectedTeamIds.size === TEAM_RECIPIENTS.length) {
+    if (recipients.length === 0) return;
+    if (selectedTeamIds.size === recipients.length) {
       setSelectedTeamIds(new Set());
     } else {
-      setSelectedTeamIds(new Set(TEAM_RECIPIENTS.map((m) => m.id)));
+      setSelectedTeamIds(new Set(recipients.map((m) => m.id)));
     }
+  };
+
+  const handleAddRecipient = () => {
+    const trimmedEmail = newRecipientEmail.trim();
+    const trimmedName =
+      newRecipientName.trim() || trimmedEmail.split('@')[0] || 'Recipient';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setRecipientFormError('Please enter a valid email address.');
+      return;
+    }
+
+    const exists = recipients.some(
+      (r) => r.email.toLowerCase() === trimmedEmail.toLowerCase()
+    );
+    if (exists) {
+      setRecipientFormError('This email address is already in the list.');
+      return;
+    }
+
+    const newItem: TeamRecipient = {
+      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: trimmedName,
+      email: trimmedEmail,
+    };
+
+    setRecipients((prev) => [...prev, newItem]);
+    setSelectedTeamIds((prev) => new Set([...prev, newItem.id]));
+    setNewRecipientName('');
+    setNewRecipientEmail('');
+    setRecipientFormError(null);
+    setShowAddRecipient(false);
+  };
+
+  const handleDeleteRecipient = (id: string) => {
+    setRecipients((prev) => prev.filter((r) => r.id !== id));
+    setSelectedTeamIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  };
+
+  const handleResetRecipients = () => {
+    setRecipients(DEFAULT_TEAM_RECIPIENTS);
+    setSelectedTeamIds(new Set());
+    setRecipientFormError(null);
   };
 
   const handleCopyTable = async () => {
@@ -325,6 +413,13 @@ export const MailSendModal: React.FC<MailSendModalProps> = ({
   };
 
   const displayError = localError || sendError;
+  const listChangedFromDefault =
+    recipients.length !== DEFAULT_TEAM_RECIPIENTS.length ||
+    recipients.some(
+      (r, idx) =>
+        r.email !== DEFAULT_TEAM_RECIPIENTS[idx]?.email ||
+        r.name !== DEFAULT_TEAM_RECIPIENTS[idx]?.name
+    );
 
   return (
     <div
@@ -381,54 +476,148 @@ export const MailSendModal: React.FC<MailSendModalProps> = ({
               <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-800">
                   Team Recipients — To ({selectedMembers.length}/
-                  {TEAM_RECIPIENTS.length})
+                  {recipients.length})
                 </span>
-                <button
-                  type="button"
-                  onClick={toggleAllMembers}
-                  className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
-                >
-                  {selectedTeamIds.size === TEAM_RECIPIENTS.length ? (
-                    <>
-                      <CheckSquare className="w-3 h-3" />
-                      <span>Clear</span>
-                    </>
-                  ) : (
-                    <>
-                      <Square className="w-3 h-3" />
-                      <span>Select All</span>
-                    </>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddRecipient((v) => !v);
+                      setRecipientFormError(null);
+                    }}
+                    className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-0.5"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Add</span>
+                  </button>
+                  {listChangedFromDefault && (
+                    <button
+                      type="button"
+                      onClick={handleResetRecipients}
+                      title="Restore default recipients"
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-800 inline-flex items-center gap-0.5"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reset</span>
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={toggleAllMembers}
+                    className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
+                  >
+                    {recipients.length > 0 &&
+                    selectedTeamIds.size === recipients.length ? (
+                      <>
+                        <CheckSquare className="w-3 h-3" />
+                        <span>Clear</span>
+                      </>
+                    ) : (
+                      <>
+                        <Square className="w-3 h-3" />
+                        <span>Select All</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
-              <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto bg-white">
-                {TEAM_RECIPIENTS.map((member) => {
-                  const checked = selectedTeamIds.has(member.id);
-                  return (
-                    <label
-                      key={member.id}
-                      className={`px-3.5 py-2 flex items-center justify-between gap-3 text-xs cursor-pointer transition-colors ${
-                        checked ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
-                      }`}
+              {showAddRecipient && (
+                <div className="px-3.5 py-2.5 bg-emerald-50/50 border-b border-slate-200 space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={newRecipientName}
+                      onChange={(e) => setNewRecipientName(e.target.value)}
+                      placeholder="Recipient name"
+                      className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-emerald-600"
+                    />
+                    <input
+                      type="email"
+                      value={newRecipientEmail}
+                      onChange={(e) => setNewRecipientEmail(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddRecipient();
+                        }
+                      }}
+                      placeholder="email@domain.com"
+                      className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded focus:outline-none focus:border-emerald-600"
+                    />
+                  </div>
+                  {recipientFormError && (
+                    <p className="text-[11px] text-rose-700">
+                      {recipientFormError}
+                    </p>
+                  )}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddRecipient(false);
+                        setRecipientFormError(null);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleMember(member.id)}
-                          className="w-3.5 h-3.5 accent-emerald-600 rounded shrink-0"
-                        />
-                        <span className="font-semibold text-slate-900 truncate">
-                          {member.name}
-                        </span>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAddRecipient}
+                      className="px-3 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded"
+                    >
+                      Add Recipient
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto bg-white">
+                {recipients.length === 0 ? (
+                  <div className="px-3.5 py-4 text-center text-xs text-slate-500">
+                    No recipients in list. Click <strong>+ Add</strong> or{' '}
+                    <strong>Reset</strong>.
+                  </div>
+                ) : (
+                  recipients.map((member) => {
+                    const checked = selectedTeamIds.has(member.id);
+                    return (
+                      <div
+                        key={member.id}
+                        className={`px-3.5 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
+                          checked ? 'bg-emerald-50/70' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <label className="flex items-center justify-between gap-2.5 flex-1 min-w-0 cursor-pointer">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleMember(member.id)}
+                              className="w-3.5 h-3.5 accent-emerald-600 rounded shrink-0"
+                            />
+                            <span className="font-semibold text-slate-900 truncate">
+                              {member.name}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-slate-500 truncate">
+                            {member.email}
+                          </span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRecipient(member.id)}
+                          title={`Remove ${member.name}`}
+                          aria-label={`Remove ${member.name}`}
+                          className="p-1 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <span className="text-[11px] font-mono-tabular text-slate-500 truncate">
-                        {member.email}
-                      </span>
-                    </label>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
 

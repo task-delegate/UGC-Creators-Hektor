@@ -4,7 +4,7 @@ import {
   SheetRow,
   SpreadsheetInfo,
 } from '../types/sheet';
-import { rowValuesToArray } from './googleSheetsApi';
+import { isSerialNumberValue, rowValuesToArray } from './googleSheetsApi';
 
 export const DEFAULT_APPS_SCRIPT_URL =
   'https://script.google.com/macros/s/AKfycbxIcJK93USbfYNQ_WwuYMMnXNo4zyryO7H67sEYqn-fIhRujREHwefrXOlPtFkENgjb/exec';
@@ -59,6 +59,31 @@ function doPost(e) {
   try {
     const payload = JSON.parse(e.postData.contents);
     const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    if (payload.action === 'ensureMonthTab') {
+      var targetTabName = String(payload.tab || '').trim();
+      if (!targetTabName) return jsonResponse({ error: 'Tab name is required' });
+      var existingSheet = ss.getSheetByName(targetTabName);
+      if (!existingSheet) {
+        existingSheet = ss.insertSheet(targetTabName, 0);
+        var monthHeaders = [
+          'Timestamp', 'Name', 'Contact', 'Address', 'Instagram Handle',
+          'Email ID', 'Collab Type / Pay', 'Product', 'Color Name',
+          'Size', 'Confirmation Mail Received', 'Tracking Details', 'Mail Send'
+        ];
+        var headerRange = existingSheet.getRange(1, 1, 1, monthHeaders.length);
+        headerRange.setValues([monthHeaders]);
+        headerRange.setBackground('#065f46');
+        headerRange.setFontColor('#ffffff');
+        headerRange.setFontWeight('bold');
+        headerRange.setFontFamily('Calibri');
+        headerRange.setFontSize(12);
+        headerRange.setHorizontalAlignment('center');
+        existingSheet.setFrozenRows(1);
+      }
+      return jsonResponse({ ok: true, tab: existingSheet.getName() });
+    }
+
     const sheet = payload.tab ? ss.getSheetByName(payload.tab) : ss.getSheets()[0];
     if (!sheet) return jsonResponse({ error: 'Tab not found' });
 
@@ -193,8 +218,12 @@ export async function fetchAppsScriptSheet(
     SHEET_COLUMNS.forEach((col, colIdx) => {
       values[col.key] = String(rawRow[colIdx] ?? '');
     });
-    const hasAny = Object.values(values).some((v) => v.trim() !== '');
-    if (hasAny) {
+    const hasContentBeyondColA = SHEET_COLUMNS.slice(1).some(
+      (col) => values[col.key].trim() !== ''
+    );
+    const hasValidTimestamp =
+      values.timestamp.trim() !== '' && !isSerialNumberValue(values.timestamp);
+    if (hasContentBeyondColA || hasValidTimestamp) {
       parsedRows.push({
         clientId: `row-${sheetRowNumber}`,
         sheetRowNumber,
@@ -310,5 +339,15 @@ export async function appsScriptSendMail(
     htmlBody: payload.htmlBody,
     textBody: payload.textBody,
     statusText: payload.statusText,
+  });
+}
+
+export async function appsScriptEnsureMonthTab(
+  webAppUrl: string,
+  tabTitle: string
+): Promise<void> {
+  await postToAppsScript(webAppUrl, {
+    action: 'ensureMonthTab',
+    tab: tabTitle,
   });
 }

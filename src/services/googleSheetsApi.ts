@@ -101,6 +101,30 @@ export function detectSheetDateOrder(timestamps: string[]): 'DMY' | 'MDY' {
   return mdyEvidence > dmyEvidence ? 'MDY' : 'DMY';
 }
 
+export const MONTH_NAMES_UPPER = [
+  'JANUARY',
+  'FEBRUARY',
+  'MARCH',
+  'APRIL',
+  'MAY',
+  'JUNE',
+  'JULY',
+  'AUGUST',
+  'SEPTEMBER',
+  'OCTOBER',
+  'NOVEMBER',
+  'DECEMBER',
+] as const;
+
+export function isSerialNumberValue(raw: string): boolean {
+  const trimmed = (raw ?? '').trim();
+  return /^\d+$/.test(trimmed);
+}
+
+export function getMonthTabTitle(month: number): string {
+  return MONTH_NAMES_UPPER[month - 1] ?? 'DECEMBER';
+}
+
 export function parseTabDefaultMonthYear(
   tabTitle: string,
   defaultYear: number = 2026
@@ -119,6 +143,17 @@ export function parseTabDefaultMonthYear(
   const yearMatch = trimmed.match(/\b(20\d{2}|19\d{2})\b/);
   const year = yearMatch ? Number(yearMatch[1]) : defaultYear;
   return { month, year };
+}
+
+export function isMonthTabTitle(tabTitle: string): boolean {
+  return parseTabDefaultMonthYear(tabTitle) !== null;
+}
+
+export function findTabForMonth<T extends { title: string }>(
+  tabs: T[],
+  month: number
+): T | undefined {
+  return tabs.find((tab) => parseTabDefaultMonthYear(tab.title)?.month === month);
 }
 
 export function parseTimestampMonthYear(
@@ -361,9 +396,13 @@ export async function fetchSheetValues(
       values[col.key] = String(rawRow[colIdx] ?? '');
     });
 
-    // Include row if it has at least one cell or keep exact sheet row mapping
-    const hasAnyValue = Object.values(values).some((v) => v.trim() !== '');
-    if (hasAnyValue) {
+    // Skip blank template rows that only contain a serial number in Column A
+    const hasContentBeyondColA = SHEET_COLUMNS.slice(1).some(
+      (col) => values[col.key].trim() !== ''
+    );
+    const hasValidTimestamp =
+      values.timestamp.trim() !== '' && !isSerialNumberValue(values.timestamp);
+    if (hasContentBeyondColA || hasValidTimestamp) {
       parsedRows.push({
         clientId: `row-${sheetRowNumber}`,
         sheetRowNumber,
