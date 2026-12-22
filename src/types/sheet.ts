@@ -37,7 +37,7 @@ export const SHEET_COLUMNS: SheetColumnDef[] = [
     letter: 'A',
     key: 'timestamp',
     label: 'Timestamp',
-    widthPx: 164,
+    widthPx: 180,
     kind: 'timestamp',
     placeholder: 'Auto timestamp',
   },

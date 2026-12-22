@@ -49,6 +49,80 @@ export function formatTimestamp(date: Date = new Date()): string {
   return `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
 }
 
+export function isTimestampEditableRow(
+  row: { isNew: boolean; sheetRowNumber: number | null },
+  tabTitle: string
+): boolean {
+  if (row.isNew) return false;
+  if (row.sheetRowNumber === null) return false;
+  if (row.sheetRowNumber < 2 || row.sheetRowNumber > 8) return false;
+  const parsed = parseTabDefaultMonthYear(tabTitle, 2026);
+  return parsed !== null && parsed.month === 12 && parsed.year === 2026;
+}
+
+export function toDateTimeLocalValue(raw: string): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const trimmed = (raw ?? '').trim();
+
+  if (trimmed && !isSerialNumberValue(trimmed)) {
+    const dmy = trimmed.match(
+      /^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+    );
+    if (dmy) {
+      const dd = Number(dmy[1]);
+      const mm = Number(dmy[2]);
+      const yyyy = Number(dmy[3]);
+      const hh = dmy[4] !== undefined ? Number(dmy[4]) : 0;
+      const mi = dmy[5] !== undefined ? Number(dmy[5]) : 0;
+      const ss = dmy[6] !== undefined ? Number(dmy[6]) : 0;
+      if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+        return `${yyyy}-${pad(mm)}-${pad(dd)}T${pad(hh)}:${pad(mi)}:${pad(ss)}`;
+      }
+    }
+
+    const iso = trimmed.match(
+      /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/
+    );
+    if (iso) {
+      const yyyy = Number(iso[1]);
+      const mm = Number(iso[2]);
+      const dd = Number(iso[3]);
+      const hh = iso[4] !== undefined ? Number(iso[4]) : 0;
+      const mi = iso[5] !== undefined ? Number(iso[5]) : 0;
+      const ss = iso[6] !== undefined ? Number(iso[6]) : 0;
+      if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+        return `${yyyy}-${pad(mm)}-${pad(dd)}T${pad(hh)}:${pad(mi)}:${pad(ss)}`;
+      }
+    }
+
+    const parsedMs = Date.parse(trimmed);
+    if (!Number.isNaN(parsedMs)) {
+      const d = new Date(parsedMs);
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+  }
+
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+}
+
+export function fromDateTimeLocalValue(localStr: string): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const trimmed = (localStr ?? '').trim();
+  const match = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
+  );
+  if (match) {
+    const [, yyyy, mm, dd, hh, mi, ss] = match;
+    return `${dd}/${mm}/${yyyy} ${hh}:${mi}:${ss ?? '00'}`;
+  }
+  const d = new Date(trimmed);
+  if (!Number.isNaN(d.getTime())) {
+    return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+  return trimmed;
+}
+
 const MONTH_NAME_MAP: Record<string, number> = {
   jan: 1,
   january: 1,

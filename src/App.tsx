@@ -35,6 +35,7 @@ import {
   initializeSheetHeaders,
   isMonthTabTitle,
   isSerialNumberValue,
+  isTimestampEditableRow,
   parseTabDefaultMonthYear,
   parseTimestampMonthYear,
   syncBatchChangesToSheet,
@@ -678,6 +679,9 @@ export default function App() {
       setRows((prev) =>
         prev.map((row) => {
           if (row.clientId !== clientId) return row;
+          if (colKey === 'timestamp' && !isTimestampEditableRow(row, activeTabTitle)) {
+            return row;
+          }
           const nextValues = { ...row.values, [colKey]: value };
           if (
             (!nextValues.timestamp.trim() ||
@@ -691,7 +695,7 @@ export default function App() {
         })
       );
     },
-    []
+    [activeTabTitle]
   );
 
   const handleUpdateMultipleCells = useCallback(
@@ -699,8 +703,12 @@ export default function App() {
       setRows((prev) =>
         prev.map((row) => {
           if (row.clientId !== clientId) return row;
-          const nextValues = { ...row.values, ...patch };
-          const hasNonEmptyPatch = Object.values(patch).some(
+          const safePatch =
+            !isTimestampEditableRow(row, activeTabTitle) && 'timestamp' in patch
+              ? (({ timestamp: _ignored, ...rest }) => rest)(patch)
+              : patch;
+          const nextValues = { ...row.values, ...safePatch };
+          const hasNonEmptyPatch = Object.values(safePatch).some(
             (v) => v && v.trim() !== ''
           );
           if (
@@ -714,7 +722,7 @@ export default function App() {
         })
       );
     },
-    []
+    [activeTabTitle]
   );
 
   const handleAddRow = () => {
@@ -1694,6 +1702,7 @@ export default function App() {
           <SpreadsheetGrid
             rows={filteredRows}
             totalRowCount={rows.length}
+            activeTabTitle={activeTabTitle}
             isLoading={isLoadingSheet}
             hasHeaders={hasHeaders}
             hiddenColumns={hiddenColumns}

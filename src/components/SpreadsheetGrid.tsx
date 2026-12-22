@@ -8,6 +8,8 @@ import {
   EyeOff,
   Mail,
   Clock,
+  Pencil,
+  Lock,
 } from 'lucide-react';
 import {
   ColumnKey,
@@ -22,7 +24,12 @@ import {
   getSizesForProductAndColor,
   searchProducts,
 } from '../data/productCatalog';
-import { formatTimestamp, isSerialNumberValue } from '../services/googleSheetsApi';
+import {
+  fromDateTimeLocalValue,
+  isSerialNumberValue,
+  isTimestampEditableRow,
+  toDateTimeLocalValue,
+} from '../services/googleSheetsApi';
 
 interface ActiveCell {
   clientId: string;
@@ -38,6 +45,7 @@ interface DropdownAnchor {
 interface SpreadsheetGridProps {
   rows: SheetRow[];
   totalRowCount: number;
+  activeTabTitle: string;
   isLoading: boolean;
   hasHeaders: boolean;
   hiddenColumns: Set<ColumnKey>;
@@ -63,6 +71,7 @@ interface SpreadsheetGridProps {
 export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   rows,
   totalRowCount,
+  activeTabTitle,
   isLoading,
   hasHeaders,
   hiddenColumns,
@@ -247,16 +256,28 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     }
   }, [editingCell]);
 
+  const canEditTimestamp = (row: SheetRow) =>
+    isTimestampEditableRow(row, activeTabTitle);
+
   const startEditing = (
     clientId: string,
     colKey: ColumnKey,
     initialDraft?: string
   ) => {
     const colDef = SHEET_COLUMNS.find((c) => c.key === colKey);
-    if (!colDef || colDef.kind === 'timestamp') return;
+    if (!colDef) return;
 
     const row = rows.find((r) => r.clientId === clientId);
     if (!row) return;
+
+    if (colDef.kind === 'timestamp') {
+      if (!canEditTimestamp(row)) return;
+      setActiveCell({ clientId, colKey });
+      setEditingCell({ clientId, colKey });
+      setDraftValue(toDateTimeLocalValue(row.values.timestamp));
+      setHighlightedOptionIdx(0);
+      return;
+    }
 
     if (colDef.kind === 'mailSend') {
       onOpenMailModal(row);
@@ -278,6 +299,15 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
   ) => {
     const row = rows.find((r) => r.clientId === clientId);
     if (!row) return;
+
+    if (colKey === 'timestamp') {
+      if (!canEditTimestamp(row)) return;
+      const formatted = fromDateTimeLocalValue(nextVal);
+      if (formatted) {
+        onUpdateCell(clientId, 'timestamp', formatted);
+      }
+      return;
+    }
 
     if (colKey === 'product') {
       const matchedProduct = findProductGroup(nextVal);
@@ -476,9 +506,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
       const patch: Partial<Record<ColumnKey, string>> = {};
       cells.forEach((val, cOffset) => {
         const targetCol = visibleColumns[startColIdx + cOffset];
-        if (targetCol && targetCol.kind !== 'timestamp') {
-          patch[targetCol.key] = val.trim();
+        if (!targetCol) return;
+        if (targetCol.kind === 'timestamp' && !canEditTimestamp(targetRow)) {
+          return;
         }
+        patch[targetCol.key] = val.trim();
       });
       if (Object.keys(patch).length > 0) {
         onUpdateMultipleCells(targetRow.clientId, patch);
@@ -518,29 +550,60 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
     if (col.key === 'timestamp') {
       const trimmed = val.trim();
       const missingOrSerial = !trimmed || isSerialNumberValue(trimmed);
+      const isEditable = canEditTimestamp(row);
+
       if (missingOrSerial) {
+        if (isEditable) {
+          return (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                startEditing(row.clientId, 'timestamp');
+              }}
+              title="Click to pick date & time (editable for first 7 records)"
+              className="w-full h-[19px] inline-flex items-center gap-1 text-[11px] font-normal text-slate-400 hover:text-emerald-700 transition-colors truncate cursor-pointer min-w-0"
+            >
+              <Clock className="w-3 h-3 shrink-0" />
+              <span className="truncate">Set date &amp; time</span>
+            </button>
+          );
+        }
         return (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUpdateCell(row.clientId, 'timestamp', formatTimestamp());
-            }}
-            title="Click to stamp current date & time"
-            className="w-full h-[19px] inline-flex items-center gap-1 text-[11px] font-normal text-slate-400 hover:text-emerald-700 transition-colors truncate cursor-pointer min-w-0"
+          <span
+            title="Automatic timestamp (locked)"
+            className="inline-flex items-center gap-1 text-[11px] font-normal leading-none text-slate-400 italic truncate"
           >
-            <Clock className="w-3 h-3 shrink-0" />
-            <span className="truncate">Set timestamp</span>
-          </button>
+            <Lock className="w-2.5 h-2.5 shrink-0" />
+            <span>Auto</span>
+          </span>
         );
       }
+
+      if (isEditable) {
+        return (
+          <div
+            title="Double-click to edit date & time (first 7 records only)"
+            className="flex items-center justify-between gap-1 w-full min-w-0 overflow-hidden group/ts"
+          >
+            <span className="text-[11px] font-normal leading-none text-slate-800 truncate tabular-nums">
+              {val}
+            </span>
+            <Pencil className="w-2.5 h-2.5 text-slate-400 opacity-0 group-hover/ts:opacity-100 shrink-0 transition-opacity" />
+          </div>
+        );
+      }
+
       return (
-        <span
-          title={val}
-          className="block text-[11px] font-normal leading-none text-slate-800 truncate tabular-nums"
+        <div
+          title={`${val} — Automatic timestamp (locked)`}
+          className="flex items-center justify-between gap-1 w-full min-w-0 overflow-hidden"
         >
-          {val}
-        </span>
+          <span className="text-[11px] font-normal leading-none text-slate-700 truncate tabular-nums">
+            {val}
+          </span>
+          <Lock className="w-2.5 h-2.5 text-slate-300 shrink-0" />
+        </div>
       );
     }
 
@@ -994,7 +1057,11 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                             }
                           }}
                           onDoubleClick={() => startEditing(row.clientId, col.key)}
-                          className={`relative box-border overflow-hidden whitespace-nowrap border-r border-slate-200/90 px-2 py-0 align-middle cursor-cell ${
+                          className={`relative box-border overflow-hidden whitespace-nowrap border-r border-slate-200/90 px-2 py-0 align-middle ${
+                            col.kind === 'timestamp' && !canEditTimestamp(row)
+                              ? 'cursor-default'
+                              : 'cursor-cell'
+                          } ${
                             isSelected
                               ? 'bg-slate-200/85'
                               : isCellDirty
@@ -1019,6 +1086,32 @@ export const SpreadsheetGrid: React.FC<SpreadsheetGridProps> = ({
                                 <span className="truncate">{draftValue || 'Select Yes / No'}</span>
                                 <ChevronDown className="w-3 h-3 text-emerald-600 shrink-0" />
                               </div>
+                            ) : col.kind === 'timestamp' ? (
+                              <input
+                                ref={inputRef}
+                                type="datetime-local"
+                                step="1"
+                                value={draftValue}
+                                onChange={(e) => setDraftValue(e.target.value)}
+                                onBlur={() => {
+                                  finishEditing(true);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    finishEditing(true);
+                                    moveActiveCell(1, 0);
+                                  } else if (e.key === 'Tab') {
+                                    e.preventDefault();
+                                    finishEditing(true);
+                                    moveActiveCell(0, e.shiftKey ? -1 : 1);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    finishEditing(false);
+                                  }
+                                }}
+                                className="w-full h-[22px] text-[10.5px] font-normal leading-none text-slate-900 bg-white focus:outline-none tabular-nums"
+                              />
                             ) : (
                               <input
                                 ref={inputRef}
